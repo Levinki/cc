@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Minecraft Browser Ultimate Edition</title>
+<style>
+body{margin:0;overflow:hidden;background:#7ec0ff;font-family:'Press Start 2P',cursive;}
+#crosshair{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);color:white;z-index:100;font-size:20px;pointer-events:none;}
+#hud{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);width:480px;z-index:100;}
+.stats{display:flex;justify-content:space-between;}
+#hotbar{display:flex;justify-content:center;margin-top:8px;}
+.slot{width:40px;height:40px;border:2px solid #555;background:rgba(120,120,120,.6);display:flex;align-items:center;justify-content:center;font-size:18px;}
+.slot.active{border-color:white;}
+#totem{position:fixed;inset:0;display:none;align-items:center;justify-content:center;font-size:100px;background:rgba(255,215,0,.3);z-index:1000;}
+</style>
+</head>
+<body>
+<div id="totem">😇</div>
+<div id="crosshair">+</div>
+<div id="hud">
+  <div class="stats">
+    <div id="hearts"></div>
+    <div id="hunger"></div>
+  </div>
+  <div id="hotbar"></div>
+</div>
+
+<script type="module">
+import * as THREE from "https://cdn.skypack.dev/three@0.136.0";
+import { PointerLockControls } from "https://cdn.skypack.dev/three@0.136.0/examples/jsm/controls/PointerLockControls.js";
+
+/* ================== SCENE ================== */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x7ec0ff);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const controls = new PointerLockControls(camera, document.body);
+onclick = ()=>controls.lock();
+
+/* ================== PLAYER ================== */
+const player = {
+ hp:20,hunger:20,hasTotem:true,armor:"netherite",
+ mainSlot:0,pos:new THREE.Vector3(0,2,0),velocity:new THREE.Vector3(),
+ onGround:false,xp:0,level:0,shieldUp:false,inventory:[]
+};
+
+/* ================== BLOCKS & TOOLS ================== */
+const blocks = {
+ grass:{color:0x55aa55},dirt:{color:0x8b4513},stone:{color:0x888888},
+ wood:{color:0x8b5a2b},leaves:{color:0x228B22},sand:{color:0xEEDC82},
+ obsidian:{color:0x111111},redstone:{color:0xff0000},
+ chest:{color:0x804000},hopper:{color:0x555555},
+ nether_portal:{color:0xaa00ff},end_portal:{color:0x5500aa}
+};
+
+const tools = {
+ sword:{icon:"🗡️",dmg:5},axe:{icon:"🪓",dmg:3},pickaxe:{icon:"⛏️",dmg:2},
+ shovel:{icon:"🪠",dmg:1},shield:{icon:"🛡️",shield:true},
+ food:{icon:"🥩",food:6},totem:{icon:"☀️",totem:true},switch:{icon:"🔲",redstone:true}
+};
+
+const hotbar = [
+ {id:"sword"},{id:"axe"},{id:"pickaxe"},{id:"shovel"},
+ {id:"food"},{id:"shield"},{id:"totem"},
+ {id:"dirt"},{id:"grass"}
+];
+
+let offhand = {id:"shield"};
+
+/* ================== HUD ================== */
+const hb = document.getElementById("hotbar");
+function drawHotbar(){
+ hb.innerHTML="";
+ const off = document.createElement("div"); off.className="slot"; off.textContent=offhand.id?tools[offhand.id]?.icon||"⬛":"";
+ hb.appendChild(off);
+ hotbar.forEach((s,i)=>{
+   const d=document.createElement("div");
+   d.className="slot"+(i===player.mainSlot?" active":"");
+   d.textContent=s.id?tools[s.id]?.icon||"⬛":"";
+   hb.appendChild(d);
+ });
+}
+function updateHUD(){
+ document.getElementById("hearts").innerHTML="❤️".repeat(Math.ceil(player.hp/2));
+ document.getElementById("hunger").innerHTML="🍗".repeat(Math.ceil(player.hunger/2));
+ drawHotbar();
+}
+
+/* ================== WORLD ================== */
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(200,200), new THREE.MeshLambertMaterial({color:blocks.grass.color}));
+ground.rotation.x=-Math.PI/2; scene.add(ground);
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444,1.2));
+camera.position.copy(player.pos);
+
+/* ================== VOXEL GRID ================== */
+const voxelSize=1;
+const voxels={};
+function addVoxel(x,y,z,type){
+ const geo=new THREE.BoxGeometry(voxelSize,voxelSize,voxelSize);
+ const mat=new THREE.MeshLambertMaterial({color:blocks[type].color});
+ const voxel=new THREE.Mesh(geo,mat);
+ voxel.position.set(x+0.5,y+0.5,z+0.5);
+ voxel.userData={type};
+ scene.add(voxel);
+ voxels[`${x}_${y}_${z}`]=voxel;
+ return voxel;
+}
+function removeVoxel(x,y,z){
+ const key=`${x}_${y}_${z}`;
+ if(voxels[key]){scene.remove(voxels[key]);delete voxels[key];}
+}
+
+/* ================== INITIAL WORLD ================== */
+for(let x=-10;x<10;x++){
+ for(let z=-10;z<10;z++){
+   addVoxel(x,0,z,"grass");
+   addVoxel(x,-1,z,"dirt");
+ }
+}
+// Bäume
+function createTree(x,z){
+ for(let y=1;y<=4;y++) addVoxel(x,y,z,"wood");
+ for(let dx=-1;dx<=1;dx++){
+   for(let dy=4;dy<=6;dy++){
+     for(let dz=-1;dz<=1;dz++){
+       addVoxel(x+dx,dy,z+dz,"leaves");
+     }
+   }
+ }
+}
+for(let i=0;i<10;i++) createTree(Math.floor(Math.random()*20-10),Math.floor(Math.random()*20-10));
+
+/* ================== MOBS ================== */
+const mobs=[];
+function spawnMob(x,y,z){
+ const geo=new THREE.BoxGeometry(0.6,1.8,0.6);
+ const mat=new THREE.MeshLambertMaterial({color:0x444444});
+ const mob=new THREE.Mesh(geo,mat);
+ mob.position.set(x,y,z);
+ mob.userData={hp:20};
+ scene.add(mob);
+ mobs.push(mob);
+}
+for(let i=0;i<5;i++) spawnMob(Math.random()*20-10,1,Math.random()*20-10);
+
+/* ================== PORTALS ================== */
+function checkPortals(){
+ Object.values(voxels).forEach(v=>{
+   const p=v.position;
+   if(["nether_portal","end_portal"].includes(v.userData.type)){
+     if(camera.position.distanceTo(p)<1){
+       if(v.userData.type==="nether_portal") camera.position.set(50,2,50);
+       if(v.userData.type==="end_portal") camera.position.set(-50,2,-50);
+     }
+   }
+ });
+}
+
+/* ================== INPUT ================== */
+const keys={};
+onkeydown=e=>{
+ keys[e.code]=true;
+ if(e.code.startsWith("Digit")) player.mainSlot=parseInt(e.code.slice(5))-1;
+ if(e.code==="KeyF") [hotbar[player.mainSlot],offhand]=[offhand,hotbar[player.mainSlot]];
+ if(e.code==="Space" && player.onGround) player.velocity.y=0.2;
+};
+onkeyup=e=>keys[e.code]=false;
+
+onmousedown=e=>{
+ const item=hotbar[player.mainSlot].id;
+ const vector=new THREE.Vector2(0,0);
+ const ray=new THREE.Raycaster(); ray.setFromCamera(vector,camera);
+ if(e.button===0 && controls.isLocked){ // LMB
+   const intersects=Object.values(voxels).map(v=>ray.intersectObject(v)[0]).filter(Boolean);
+   if(intersects.length>0){
+     const hit=intersects[0];
+     removeVoxel(Math.floor(hit.object.position.x),Math.floor(hit.object.position.y),Math.floor(hit.object.position.z));
+     if(hit.object.userData.type.includes("mob")) player.xp+=10;
+   }
+ }
+ if(e.button===2 && controls.isLocked){ // RMB
+   const intersects=Object.values(voxels).map(v=>ray.intersectObject(v)[0]).filter(Boolean);
+   if(intersects.length>0){
+     const hit=intersects[0];
+     const nx=Math.floor(hit.point.x+Math.sign(hit.face.normal.x));
+     const ny=Math.floor(hit.point.y+Math.sign(hit.face.normal.y));
+     const nz=Math.floor(hit.point.z+Math.sign(hit.face.normal.z));
+     const blockType=tools[item]?.icon?item:"dirt";
+     addVoxel(nx,ny,nz,blockType);
+   }
+   if(offhand.id==="shield") player.shieldUp=true;
+};
+onmouseup=e=>{if(e.button===2)player.shieldUp=false;};
+
+/* ================== GRAVITY & COLLISION ================== */
+function checkCollision(pos){
+ const x=Math.floor(pos.x),y=Math.floor(pos.y),z=Math.floor(pos.z);
+ const keyBelow=`${x}_${y-0.1}_${z}`;
+ player.onGround=voxels[keyBelow]?true:false;
+ if(voxels[`${x}_${y}_${z}`]){pos.y=Math.ceil(pos.y);player.velocity.y=0;}
+}
+const gravity=-0.01;
+
+/* ================== ANIMATE ================== */
+function animate(){
+ requestAnimationFrame(animate);
+ if(controls.isLocked){
+   // Movement
+   let f=0,r=0;
+   if(keys.KeyW) f+=0.1; if(keys.KeyS) f-=0.1;
+   if(keys.KeyD) r+=0.1; if(keys.KeyA) r-=0.1;
+   controls.moveForward(f); controls.moveRight(r);
+   if(f||r) player.hunger-=.0005;
+
+   // Gravity
+   player.velocity.y+=gravity;
+   player.pos.add(player.velocity);
+   checkCollision(player.pos);
+   camera.position.copy(player.pos);
+
+   // Portale
+   checkPortals();
+
+   // TODO: Redstone, Hopper/Kisten, Mob-KI und Angriff
+ }
+ updateHUD();
+ renderer.render(scene,camera);
+}
+updateHUD();
+animate();
+</script>
+</body>
+</html>
